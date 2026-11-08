@@ -214,6 +214,7 @@
             "type": "string"
           },
           "strategy": {
+            "description": "Includes screen-extension-source-compose for ordered isolated additive helpers; source_sha256 records all owners.",
             "type": "string"
           },
           "source_sha256": {

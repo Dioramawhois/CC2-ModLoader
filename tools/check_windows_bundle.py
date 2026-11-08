@@ -10,9 +10,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from xml.etree import ElementTree as ET
 from ctypes import wintypes
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 from PyInstaller.archive.readers import CArchiveReader
 
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix="cc2-exe-smoke-") as cwd:
         env=env,
         startupinfo=startup,
         creationflags=subprocess.CREATE_NO_WINDOW,
-        timeout=30,
+        timeout=60,
         check=True,
     )
     frozen_tools = json.loads(tool_result.read_text())

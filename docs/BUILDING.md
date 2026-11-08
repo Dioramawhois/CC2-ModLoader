@@ -1,5 +1,9 @@
 # Build CC2 ModLoader from source
 
+Developer installation may pass `--previous-build` to
+`tools/install_local_build.py` with the exact prior owned executable and its
+matching `.build.json` smoke report. Unknown installed executables stay protected.
+
 This is the second distribution route: build the Windows graphical executable
 yourself instead of downloading the ready-to-use one. Once it is built, use
 [the same installation and GUI workflow](INSTALLATION.md).

@@ -118,13 +118,57 @@ def test_missing_runtime_capability_is_actionable(
     assert not result.payload
 
 
-def test_same_screen_across_mods_blocks_with_both_participants(tmp_path: Path, syntax_only):
-    first = module(tmp_path, "first", descriptor())
-    second = module(tmp_path, "second", descriptor())
+def test_two_profiled_owners_still_block_with_both_participants(tmp_path: Path, syntax_only):
+    entry = {
+        "screen": "scripts/screen_holomap.lua",
+        "source": SOURCE,
+        "profiles": [
+            {"sha256": "a" * 64, "edits": [{"offset": 0, "remove": 0, "insert": "-- owned\n"}]}
+        ],
+    }
+    first = module(tmp_path, "first", descriptor(2, [entry]))
+    second = module(tmp_path, "second", descriptor(2, [entry]))
     result = prepare([first, second])
     conflict = next(item for item in result.blockers if item["code"] == "screen_extension_conflict")
     assert set(conflict["participants"]) == {"first", "second"}
     assert "screen_holomap.lua" in conflict["message"]
+
+
+def test_appenders_share_one_profile_without_edit_composition(tmp_path: Path, syntax_only):
+    entry = {
+        "screen": "scripts/screen_holomap.lua",
+        "source": SOURCE,
+        "profiles": [
+            {"sha256": "a" * 64, "edits": [{"offset": 0, "remove": 0, "insert": "-- pinned\n"}]}
+        ],
+    }
+    first = module(
+        tmp_path,
+        "first",
+        descriptor(2, [entry]),
+        sources={SOURCE: b"local hidden=1\nreturn hidden\n"},
+    )
+    second = module(
+        tmp_path, "second", descriptor(), sources={SOURCE: b"local hidden=2\nreturn hidden\n"}
+    )
+    result = prepare([first, second])
+    assert not result.blockers and len(result.extensions) == 1
+    combined = result.extensions[0]
+    assert combined["profiles"] == entry["profiles"]
+    code = result.payload[combined["source"]]
+    assert code.count(b"(function(...)\n") == 2
+    assert code.index(b"local hidden=1") < code.index(b"local hidden=2")
+    assert result.files[-1]["source_sha256"].keys() == {"first", "second"}
+    reverse = prepare([second, first])
+    assert reverse.payload[reverse.extensions[0]["source"]] != code
+
+
+def test_shared_source_cannot_exceed_one_sdk_chunk(tmp_path: Path, syntax_only):
+    first = module(tmp_path, "first", descriptor(), sources={SOURCE: b"--" + b"a" * 140000})
+    second = module(tmp_path, "second", descriptor(), sources={SOURCE: b"--" + b"b" * 140000})
+    result = prepare([first, second])
+    assert result.blockers[0]["code"] == "screen_extension_limits"
+    assert result.blockers[0]["limit_kind"] == "source_bytes"
 
 
 @pytest.mark.parametrize(

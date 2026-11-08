@@ -1,5 +1,9 @@
 # 04. Интеграция Carrier Command 2 / CC2X
 
+ADR-0039 packages several additive screen helpers as one isolated ordered
+chunk, retaining at most one owner's unchanged profiles and SDK hash gate.
+The runtime descriptor schema and gameplay/native permissions do not change.
+
 Source audit corrections (2026-11-07): serialize launch with activation, defer
 recovery while the game runs, publish complete journals atomically and clean
 owned pre-journal staging on failure. Preserve truthful recovery/row state and

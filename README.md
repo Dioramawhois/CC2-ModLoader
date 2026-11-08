@@ -1,5 +1,8 @@
 # CC2 ModLoader
 
+Local development candidate 0.4.0b14.dev1 adds shared additive screen helpers
+alongside one profiled owner. It is not a published release. See ADR-0039.
+
 Choose the Carrier Command 2 mods you want to play. ModLoader combines their
 files into one local mod, merges changes where possible, and starts the game
 with that build selected.

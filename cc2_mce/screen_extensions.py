@@ -240,13 +240,6 @@ def prepare_screen_extensions(
                 if screen_key in local_targets:
                     raise ValueError("Duplicate or case-colliding screen target: " + screen)
                 local_targets.add(screen_key)
-                if screen_key in targets:
-                    owner = targets[screen_key]
-                    raise _Rejected(
-                        f"{screen}: duplicate screen target in {owner.name} and {mod.name}",
-                        code="screen_extension_conflict",
-                        participants=(owner.id, mod.id),
-                    )
                 item = available.get(source_key)
                 if item is None or item.logical_path != source:
                     raise ValueError("Missing or case-mismatched screen helper: " + source)
@@ -344,4 +337,80 @@ def prepare_screen_extensions(
                     "participants": [mod.id],
                 }
             )
+    if not result.blockers:
+        _combine_appenders(result, luac=luac)
     return result
+
+
+def _combine_appenders(result: ScreenExtensions, *, luac: str | None) -> None:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for entry in result.extensions:
+        groups.setdefault(entry["screen"].casefold(), []).append(entry)
+    merged: list[dict[str, Any]] = []
+    records = {item["logical_path"]: item for item in result.files}
+    for entries in groups.values():
+        if len(entries) == 1:
+            merged.extend(entries)
+            continue
+        sources = {
+            owner: value
+            for entry in entries
+            for owner, value in records[entry["source"]]["source_sha256"].items()
+        }
+        profiles = [entry for entry in entries if entry.get("profiles")]
+        screen = entries[0]["screen"]
+        if len(profiles) > 1:
+            result.blockers.append(
+                {
+                    "code": "screen_extension_conflict",
+                    "file": DESCRIPTOR,
+                    "message": screen
+                    + ": multiple owners require source edits; composition is unavailable",
+                    "participants": list(sources),
+                }
+            )
+            continue
+        code = b"\n".join(
+            b"(function(...)\n" + result.payload[entry["source"]] + b"\nend)();\n"
+            for entry in entries
+        )
+        overhead = len(code) - sum(len(result.payload[entry["source"]]) for entry in entries)
+        if len(code) > MAX_SOURCE_BYTES or result.source_bytes + overhead > MAX_TOTAL_BYTES:
+            result.blockers.append(
+                {
+                    "code": "screen_extension_limits",
+                    "file": DESCRIPTOR,
+                    "message": screen + ": combined helper exceeds SDK source budget",
+                    "participants": list(sources),
+                    "limit_kind": "source_bytes",
+                    "actual": len(code),
+                    "maximum": MAX_SOURCE_BYTES,
+                }
+            )
+            continue
+        name = SOURCE_PREFIX + "composed/" + digest(code)[:24] + ".lua"
+        status, reason = validate_content(name, code, luac=luac)
+        if status != "valid":
+            result.blockers.append(
+                {"code": status, "file": name, "message": reason, "participants": list(sources)}
+            )
+            continue
+        entry = {**(profiles[0] if profiles else entries[0]), "source": name}
+        result.payload[name] = code
+        result.source_bytes += overhead
+        result.files.append(
+            {
+                "logical_path": name,
+                "status": "copied",
+                "strategy": "screen-extension-source-compose",
+                "source_sha256": sources,
+                "baseline_sha256": None,
+                "baseline_source": None,
+                "output_sha256": digest(code),
+                "diagnostics": [
+                    "Ordered isolated helper chunks: " + ", ".join(e["source"] for e in entries)
+                ],
+            }
+        )
+        merged.append(entry)
+    result.extensions = merged

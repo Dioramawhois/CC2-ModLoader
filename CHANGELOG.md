@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0b14.dev1 — shared additive screen helpers
+
+- Allow append-only helpers alongside one hash-profiled screen owner, preserving
+  selected order and isolating locals/returns. Keep multi-profile-owner conflicts
+  blocked. Syntax-check and hash the composed source within existing SDK budgets.
+- Preserve reversible GUI activation, native review and all 14 offline catalogs.
+
 This file records project history. Historical validation and limitations describe
 that entry's date; use the [README](README.md) and [current guides](docs/README.md)
 for installation, self-build and support information.

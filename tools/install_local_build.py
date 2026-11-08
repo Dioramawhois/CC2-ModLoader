@@ -1,18 +1,23 @@
 """Install the specifically requested local build, preserving the prior owned executable."""
 
+import argparse
 import json
 import os
 import uuid
 from pathlib import Path
 
 from cc2_mce import APP_EXECUTABLE
-
 from cc2_mce.filesystem import digest, input_root
 from cc2_mce.installation import find_installations
 from cc2_mce.reports import engine_hash
 from cc2_mce.workflow import game_user_dir
 
 root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--previous-build", type=Path, help="Prior owned artifact with its build report"
+)
+arguments = parser.parse_args()
 game = find_installations().games[0]
 directory = input_root(game.root)
 artifact = root / "dist" / APP_EXECUTABLE
@@ -25,7 +30,15 @@ backups.mkdir(parents=True, exist_ok=True)
 input_root(backups)
 legacy = directory / "CC2ModLoader-0.1.0.exe"
 old_engine = directory / "CC2Engine.exe"
-previous_path = root / "dist/CC2ModLoader-0.1.0.exe"
+previous_path = arguments.previous_build or root / "dist/CC2ModLoader-0.1.0.exe"
+if arguments.previous_build:
+    previous_path = previous_path.resolve(strict=True)
+    input_root(previous_path.parent)
+    evidence = json.loads(previous_path.with_suffix(".build.json").read_text(encoding="utf-8"))
+    if evidence.get("kind") != "local-windows-build-smoke" or evidence.get(
+        "artifact_sha256"
+    ) != digest(previous_path.read_bytes()):
+        raise RuntimeError("Previous GUI build does not match its verified artifact report")
 previous = previous_path.read_bytes() if previous_path.is_file() else None
 base_hash = digest(previous) if previous is not None else None
 owned_hashes = {digest(payload)}
@@ -85,8 +98,19 @@ if old_artifact.is_file() and digest(old_artifact.read_bytes()) in owned_hashes:
     old_report = old_artifact.with_suffix(".build.json")
     if old_report.exists():
         os.rename(old_report, archived.with_suffix(".build.json"))
-(backups.parent / "binary-deployment.json").write_text(json.dumps({
-    "owner": "cc2-mce", "source_sha256": digest(payload), "engine_sha256": engine_hash(),
-    "base_sha256": base_hash, "mod_order": [], "installed": installed,
-}, indent=2) + "\n", encoding="utf-8")
+(backups.parent / "binary-deployment.json").write_text(
+    json.dumps(
+        {
+            "owner": "cc2-mce",
+            "source_sha256": digest(payload),
+            "engine_sha256": engine_hash(),
+            "base_sha256": base_hash,
+            "mod_order": [],
+            "installed": installed,
+        },
+        indent=2,
+    )
+    + "\n",
+    encoding="utf-8",
+)
 print(json.dumps({"installed": installed, "sha256": digest(payload)}))

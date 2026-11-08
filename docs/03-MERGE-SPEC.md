@@ -1,5 +1,10 @@
 # 03. Спецификация движка слияния
 
+ADR-0039 permits ordered, isolated append-only helpers to share a screen when
+at most one owner supplies profiles. The generated source is syntax-checked,
+hash-reported and bounded; multiple profiled owners still block. Schema 2 and
+all resource/native merge policies remain unchanged.
+
 Source audit corrections (2026-11-07): serialize launch with activation, defer
 recovery while the game runs, publish complete journals atomically and clean
 owned pre-journal staging on failure. Preserve truthful recovery/row state and
