@@ -1,7 +1,9 @@
 # CC2 ModLoader
 
-Local development candidate 0.4.0b14.dev1 adds shared additive screen helpers
-alongside one profiled owner. It is not a published release. See ADR-0039.
+The Windows SDK handoff test build (0.4.0b14.dev1) selects a compatible SDK
+after a game update and supports shared additive screen helpers. See
+[ADR-0037](docs/adr/0037-publisher-authenticated-sdk-updates.md) and
+[ADR-0039](docs/adr/0039-shared-screen-appenders.md).
 
 Choose the Carrier Command 2 mods you want to play. ModLoader combines their
 files into one local mod, merges changes where possible, and starts the game

@@ -1,5 +1,10 @@
 # 06. Стратегия тестирования и Definition of Done
 
+Exercise SDK fallback with a signed library for a different game build and a
+signed provider for the current build. Cover missing providers or capabilities,
+altered manifests and DLLs, mismatched activation evidence, and unknown installed
+loaders. Check apply, failed-apply rollback and the cross-build Undo guard.
+
 Source audit corrections (2026-11-07): serialize launch with activation, defer
 recovery while the game runs, publish complete journals atomically and clean
 owned pre-journal staging on failure. Preserve truthful recovery/row state and

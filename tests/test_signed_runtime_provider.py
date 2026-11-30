@@ -114,15 +114,11 @@ def test_signed_provider_proof_remains_usable_when_source_is_unavailable(signed_
     assert plan.report["runtime_sha256"] == digest(data)
 
 
-@pytest.mark.parametrize(
-    "damage", ["signature", "game", "hash", "bytes", "architecture", "missing"]
-)
+@pytest.mark.parametrize("damage", ["signature", "hash", "bytes", "architecture", "missing"])
 def test_invalid_signed_source_never_installs(signed_sdk, damage):
     game, profile, user, source, sdk, installed, update = signed_sdk
     original = installed.read_bytes()
-    if damage == "game":
-        _, descriptor = update(game_sha256="0" * 64)
-    elif damage == "hash":
+    if damage == "hash":
         _, descriptor = update(runtime_sha256="0" * 64)
     elif damage == "bytes":
         _, descriptor = update(runtime_bytes=100)

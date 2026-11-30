@@ -349,6 +349,15 @@
       },
       "additionalProperties": false
     },
+    "runtime_stale_sources": {
+      "description": "Selected SDK descriptor hashes ignored because the signed DLL targets an earlier game build and a compatible SDK is available.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "additionalProperties": {
+        "$ref": "#/$defs/hash"
+      }
+    },
     "runtime_inputs": {
       "type": "object",
       "additionalProperties": {

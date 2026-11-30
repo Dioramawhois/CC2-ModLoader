@@ -72,6 +72,7 @@ class PackagePlan:
     report: dict[str, Any]
     runtime_source: Path | None
     config_defaults: dict[str, bytes] = field(default_factory=dict)
+    runtime_replacement: tuple[str, str] | None = None
 
     @property
     def blockers(self) -> list[dict[str, str]]:
@@ -144,6 +145,8 @@ def resolve_selection(
         if dependency and mod is None:
             candidates = versions.get(key, [])
             if len(candidates) > 1:
+                if key in provided_dependencies:
+                    return
                 raise InputError(ambiguous)
             mod = candidates[0] if candidates else by_id.get(key)
         if mod is None:
@@ -178,13 +181,16 @@ def _runtime(
     expected: str,
     previous: list[str] | None = None,
     source: Path | None = None,
+    replacement: tuple[str, str] | None = None,
 ) -> Path | None:
     installed = game.root / "dinput8.dll"
     if installed.exists() or installed.is_symlink():
         installed_hash = digest(_read(installed, game.root))
         if installed_hash == expected:
             return installed
-        if installed_hash not in (previous or []):
+        if installed_hash not in (previous or []) and (
+            replacement is None or installed_hash != replacement[1]
+        ):
             raise InputError("В игре другой dinput8.dll. Он не будет перезаписан.")
     if source is not None:
         if digest(_read(source, input_root(source.parent))) != expected:
@@ -254,6 +260,70 @@ def _original_path(
     return cursor
 
 
+def _managed_runtime_receipt(
+    game: Installation, user: Path, state: dict[str, Any]
+) -> dict[str, Any] | None:
+    installed = game.root / "dinput8.dll"
+    package = user / "mods" / OUTPUT_FOLDER
+    if (
+        state.get("owner") != "cc2-mce"
+        or state.get("package") != str(package)
+        or state.get("runtime_target") != str(installed)
+        or not installed.is_file()
+    ):
+        return None
+    try:
+        if state.get("runtime_sha256") is None:
+            receipt = state.get("retained_runtime_provider")
+            if receipt is None:
+                return None
+            expected = receipt["payload"]["runtime_sha256"]
+            game_hash = receipt["payload"]["game_sha256"]
+        else:
+            manifest = _read(package / "mce-manifest.json", input_root(package))
+            if digest(manifest) != state.get("new_manifest_sha256"):
+                return None
+            report = json.loads(manifest)
+            expected = state["runtime_sha256"]
+            if (
+                report["owner"] != "cc2-mce"
+                or report["build_id"] != state.get("build_id")
+                or report["runtime_sha256"] != expected
+            ):
+                return None
+            receipt, game_hash = report["runtime_provider"], report["game_sha256"]
+        if digest(_read(installed, input_root(game.root))) != expected:
+            return None
+        envelope = runtime_providers.verify(runtime_providers.canonical(receipt), game_hash)
+        if envelope["payload"]["runtime_sha256"] == expected:
+            return envelope
+    except (OSError, InputError, ValueError, TypeError, KeyError, RecursionError):
+        pass  # An absent or damaged journal/receipt grants no replacement authority.
+    return None
+
+
+def _managed_runtime_replacement(
+    game: Installation, user: Path, profile: dict[str, Any]
+) -> tuple[str, str] | None:
+    """Recognize the prior managed SDK for replacement only after a game update."""
+    if not profile.get("runtime_sha256") or not (game.root / "dinput8.dll").is_file():
+        return None
+    state_dir = user / "cc2-mce"
+    try:
+        state = json.loads(_read(state_dir / "activation.json", input_root(state_dir)))
+    except (OSError, InputError, ValueError, RecursionError):
+        return None
+    if not isinstance(state, dict) or state.get("runtime_sha256") == profile["runtime_sha256"]:
+        return None
+    prior = _managed_runtime_receipt(game, user, state)
+    if prior is None or prior["payload"]["game_sha256"] == profile["game_sha256"]:
+        return None
+    current = runtime_providers.profile_provider(profile)
+    if current is None or prior["key_id"] != current["key_id"]:
+        return None
+    return prior["payload"]["game_sha256"], prior["payload"]["runtime_sha256"]
+
+
 def analyze(
     game: Installation,
     scan: Scan,
@@ -269,9 +339,10 @@ def analyze(
     if actual_game_hash != profile["game_sha256"]:
         raise InputError("Сборка игры изменилась")
     provider_user = user_dir if user_dir is not None else game_user_dir()
-    profile, available_runtime = runtime_providers.select(
+    profile, available_runtime, _ = runtime_providers.select(
         game.root, (), profile, provider_user, available=scan.mods
     )
+    replacement = _managed_runtime_replacement(game, provider_user, profile)
     provided: frozenset[str] = frozenset()
     if profile.get("runtime_sha256") and any("cc2x.runtime" in m.dependencies for m in scan.mods):
         try:
@@ -280,6 +351,7 @@ def analyze(
                 profile["runtime_sha256"],
                 profile.get("previous_runtime_sha256"),
                 available_runtime,
+                replacement,
             ):
                 provided = frozenset({"cc2x.runtime"})
         except InputError:
@@ -288,8 +360,9 @@ def analyze(
     validate_selection_resources(chosen, limits=RESOURCE_LIMITS)
     provider_source = None
     provider_error = None
+    stale_sources: frozenset[str] = frozenset()
     try:
-        profile, provider_source = runtime_providers.select(
+        profile, provider_source, stale_sources = runtime_providers.select(
             game.root, chosen, profile, provider_user, available=scan.mods
         )
     except InputError as exc:
@@ -311,6 +384,8 @@ def analyze(
     needs_runtime = bool(bundle.modules or screens.handled) or any(
         mod.sdk == "cc2x" for mod in chosen
     )
+    stale_descriptors: dict[str, str] = {}
+    runtime_inputs: dict[str, str] = {}
     for mod in chosen:
         if mod.api > profile.get("runtime_api", 0):
             blockers.append({"code": "sdk_api", "message": f"{mod.name}: нужна новая версия SDK"})
@@ -327,18 +402,23 @@ def analyze(
             blockers.append({"code": "sdk_api", "message": f"{mod.name}: нужна новая версия SDK"})
         for item in mod.files:
             if item.key == runtime_providers.DESCRIPTOR:
+                if mod.id in stale_sources:
+                    stale_descriptors[mod.id] = item.sha256
                 if provider_error:
                     files.append(
                         {
                             "logical_path": item.logical_path,
-                            "status": "runtime_source_conflict" if provider_error else "copied",
+                            "status": "runtime_source_conflict",
                             "strategy": "publisher-signature",
                             "source_sha256": {mod.id: item.sha256},
                             "baseline_sha256": None,
                             "output_sha256": None,
-                            "diagnostics": [provider_error] if provider_error else [],
+                            "diagnostics": [provider_error],
                         }
                     )
+                continue
+            if mod.id in stale_sources and item.key == "dinput8.dll":
+                runtime_inputs[mod.id] = item.sha256
                 continue
             if (mod.id, item.key) in bundle.handled or (mod.id, item.key) in screens.handled:
                 continue
@@ -346,7 +426,6 @@ def analyze(
     native_names: dict[str, str] = {}
     config_defaults: dict[str, bytes] = {}
     config_providers: dict[str, set[str]] = defaultdict(set)
-    runtime_inputs: dict[str, str] = {}
     baseline_budget = Budget(RESOURCE_LIMITS)
     baseline_text_budget = Budget(Limits(max_total_bytes=RESOURCE_LIMITS.max_total_bytes))
     baseline_directories: dict[Path, tuple[Path, ...]] = {}
@@ -595,17 +674,42 @@ def analyze(
         if expected:
             try:
                 runtime = _runtime(
-                    game, expected, profile.get("previous_runtime_sha256"), provider_source
+                    game,
+                    expected,
+                    profile.get("previous_runtime_sha256"),
+                    provider_source,
+                    replacement,
                 )
             except InputError as exc:
                 blockers.append({"code": "runtime_conflict", "message": str(exc)})
-        if runtime is None:
+        if runtime is None and not stale_descriptors:
             blockers.append(
                 {
                     "code": "runtime_missing",
                     "message": "Проверенный dinput8.dll не найден в игре или libraries.",
                 }
             )
+    if stale_descriptors and runtime is None:
+        message = "SDK release targets a different game executable"
+        blockers.insert(
+            0,
+            {
+                "code": "runtime_missing",
+                "file": runtime_providers.DESCRIPTOR,
+                "message": message,
+            },
+        )
+        files.append(
+            {
+                "logical_path": runtime_providers.DESCRIPTOR,
+                "status": "runtime_source_conflict",
+                "strategy": "publisher-signature",
+                "source_sha256": stale_descriptors,
+                "baseline_sha256": None,
+                "output_sha256": None,
+                "diagnostics": [message],
+            }
+        )
     output_budget = Budget(RESOURCE_LIMITS)
     try:
         output_paths = {"mod.xml", "mce-manifest.json", "content"}
@@ -644,6 +748,8 @@ def analyze(
         report["managed_menu"] = managed_menu
     if runtime_inputs:
         report["runtime_inputs"] = runtime_inputs
+    if stale_descriptors and runtime is not None:
+        report["runtime_stale_sources"] = stale_descriptors
     if needs_runtime and profile.get("runtime_review"):
         report["runtime_review"] = profile["runtime_review"]
     if needs_runtime and profile.get("runtime_provider"):
@@ -665,7 +771,16 @@ def analyze(
     if not Draft202012Validator(schema).is_valid(report):
         raise InputError("Internal package report contract violation")
     return PackagePlan(
-        game, scan, chosen, profile, tools, payload, report, runtime, config_defaults
+        game,
+        scan,
+        chosen,
+        profile,
+        tools,
+        payload,
+        report,
+        runtime,
+        config_defaults,
+        replacement if runtime is not None else None,
     )
 
 
@@ -1002,7 +1117,12 @@ def _apply_plan_locked(
         patch_priority=plan.report.get("merge_policy") == "ordered-patches",
         user_dir=user,
     )
-    if fresh.blockers or fresh.report != plan.report or fresh.payload != plan.payload:
+    if (
+        fresh.blockers
+        or fresh.report != plan.report
+        or fresh.payload != plan.payload
+        or fresh.runtime_replacement != plan.runtime_replacement
+    ):
         raise InputError("База, инструменты или игра изменились")
     if plan.report.get("runtime_provider"):
         runtime_providers.remember(
@@ -1108,7 +1228,13 @@ def _apply_plan_locked(
             user, state_dir, plan.config_defaults, token, write_prepared
         )
         runtime_change = sdk_runtime.stage(
-            plan.game, plan.runtime_source, plan.profile, state_dir, token, write_prepared
+            plan.game,
+            plan.runtime_source,
+            plan.profile,
+            state_dir,
+            token,
+            write_prepared,
+            replacement=plan.runtime_replacement,
         )
         write_prepared(state_dir / backup_name, old)
         updated = {
@@ -1130,6 +1256,10 @@ def _apply_plan_locked(
             "legacy_moves": legacy_moves,
             "config_created": config_created,
         }
+        if plan.runtime_source is None:
+            retained = _managed_runtime_receipt(plan.game, user, state)
+            if retained is not None:
+                updated["retained_runtime_provider"] = retained
         prior_name = "previous-state-" + token + ".json" if previous_state else None
         if previous_state is not None:
             assert prior_name is not None
@@ -1212,6 +1342,8 @@ def _restore_previous_locked(
     _recover_pending(user, game_running=game_running)
     state_path = state_dir / "activation.json"
     state = json.loads(_read(state_path, state_dir))
+    if (state.get("runtime_change") or {}).get("old_game_sha256"):
+        raise InputError("The previous SDK targets an earlier game build")
     name = state["backup"]
     normalize_logical_path(name)
     if "/" in name or state.get("owner") != "cc2-mce":

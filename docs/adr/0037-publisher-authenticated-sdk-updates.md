@@ -36,6 +36,13 @@ uninstalled DLL. This preserves Undo and avoids upgrading again solely because
 an approval receipt remains cached. Versions with no signature remain usable
 through the existing bundled/current/previous reviewed hashes.
 
+After a game update, a selected `cc2x.runtime` library can keep its place in
+the selection when its descriptor and DLL verify for a different game build
+and a verified provider for the current game is usable. The current
+provider supplies the runtime. Missing required SDK APIs or capabilities still
+block affected mods. Invalid signatures, hashes, sizes and DLL architectures
+remain verification failures for selected SDK packages.
+
 ## Installation and cache
 
 Use the existing closed-game transaction and exact runtime backup/install/Undo.
@@ -47,13 +54,24 @@ Invalid unrelated receipts grant no native approval. The signed descriptor is
 input metadata, recorded through source hashes and the optional report envelope;
 it is not copied into the generated game content or merged as a resource.
 
+When Steam changes the game executable, a signed provider for the new build
+may replace an older SDK across the game update. The previous owned activation
+journal and verified package must match the installed loader path and exact
+DLL bytes. Both signed providers must use the same trusted signing key. The
+old approval applies only to replacement of those exact installed bytes.
+The transaction records the previous game hash and keeps the backup for
+failed-apply recovery. Manual Undo cannot restore the old SDK after the
+handoff. A build without SDK mods retains the verified receipt for the
+installed DLL so that the next SDK-dependent apply can still replace it.
+
 ## Contract and UI
 
 Keep package schema 2. Add `runtime_provider` with the signed envelope and permit
 `runtime_review.stage=publisher-signed`, including the publisher-key identity and
 explicit validation scope. Such a review requires the envelope. Legacy reports
-remain valid. Preserve file hashes, reproducible source order, runtime input
-hashes and native rollback journals.
+remain valid. The optional `runtime_stale_sources` map records each bypassed
+descriptor's source ID and SHA-256. Preserve file hashes, reproducible source
+order, runtime input hashes and native rollback journals.
 
 The GUI checkbox remains the authorized apply action. No approval dialog, terminal,
 technical config edit or new preparation button. SDK verification failures name
@@ -73,6 +91,8 @@ application protocol can still require an application update.
 Fixtures exercise two future updates with one unchanged application, first
 install/upgrade/Undo, unavailable SDK source, older source/no downgrade, unsigned
 or altered manifests, wrong game/hash/size/architecture and unknown installed
-loader refusal. Add cache/source races and bounded parsing cases. Run shared-code
+loader refusal. Cover a signed fallback across game builds and replacement of a
+previously activated SDK, including failed-apply rollback and refusal of manual
+Undo across builds. Add cache/source races and bounded parsing cases. Run shared-code
 Windows/macOS CI separately from frozen GUI and real gameplay evidence. Signature
 verification is publisher authentication, not a fresh gameplay acceptance claim.
