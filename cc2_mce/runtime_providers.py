@@ -51,7 +51,7 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def verify(data: bytes, game_sha256: str) -> dict[str, Any]:
+def verify(data: bytes, game_sha256: str | None) -> dict[str, Any]:
     try:
         if len(data) > MAX_MANIFEST:
             raise ValueError("Signed metadata exceeds its bound")
@@ -66,7 +66,7 @@ def verify(data: bytes, game_sha256: str) -> dict[str, Any]:
         Ed25519PublicKey.from_public_bytes(key).verify(
             signature, SIGNING_DOMAIN + canonical(value["payload"])
         )
-        if value["payload"]["game_sha256"] != game_sha256:
+        if game_sha256 is not None and value["payload"]["game_sha256"] != game_sha256:
             raise ValueError("SDK release targets a different game executable")
         return value  # type: ignore[no-any-return]
     except (
@@ -164,7 +164,7 @@ def cached(
     return result
 
 
-def _profile_provider(profile: dict[str, Any]) -> dict[str, Any] | None:
+def profile_provider(profile: dict[str, Any]) -> dict[str, Any] | None:
     game_hash = profile["game_sha256"]
     envelope = profile.get("runtime_provider")
     if envelope is not None:
@@ -201,11 +201,11 @@ def select(
     base: dict[str, Any],
     user: Path,
     available: tuple[ModRef, ...] = (),
-) -> tuple[dict[str, Any], Path | None]:
+) -> tuple[dict[str, Any], Path | None, frozenset[str]]:
     profile = copy.deepcopy(base)
     profile.pop("runtime_provider_source", None)
     game_hash = profile["game_sha256"]
-    anchor = _profile_provider(profile)
+    anchor = profile_provider(profile)
     installed = game_root / "dinput8.dll"
     installed_hash = None
     if installed.exists() or installed.is_symlink():
@@ -222,6 +222,7 @@ def select(
     receipts = cached(user, game_hash, wanted, legacy_hashes=wanted - known)
     sources: dict[str, Path] = {}
     source_records: dict[str, dict[str, str]] = {}
+    stale_sources: set[str] = set()
     required = {mod.id for mod in chosen}
     candidates = {mod.id: mod for mod in (*available, *chosen)}
     for mod in candidates.values():
@@ -237,7 +238,7 @@ def select(
                 raise InputError("SDK release metadata belongs to a different package")
             if descriptors[0].size > MAX_MANIFEST:
                 raise InputError("Signed SDK manifest exceeds its bound")
-            envelope = verify(descriptors[0].content, game_hash)
+            envelope = verify(descriptors[0].content, None)
             binary = next((item for item in mod.files if item.key == "dinput8.dll"), None)
             if binary is None or binary.size > MAX_RUNTIME:
                 raise InputError("Signed SDK package has no bounded runtime DLL")
@@ -246,6 +247,9 @@ def select(
             if mod.id in required:
                 raise
             continue  # An unselected invalid download cannot reject a working set.
+        if envelope["payload"]["game_sha256"] != game_hash:
+            stale_sources.add(mod.id)
+            continue  # An authenticated old-build source never contributes runtime approval.
         receipts.append(envelope)
         sources[envelope["payload"]["runtime_sha256"]] = mod.root / "content" / binary.logical_path
         source_records[envelope["payload"]["runtime_sha256"]] = {
@@ -301,7 +305,7 @@ def select(
     provider_hash = profile.get("runtime_sha256", "")
     if provider_hash in source_records:
         profile["runtime_provider_source"] = source_records[provider_hash]
-    return profile, sources.get(provider_hash)
+    return profile, sources.get(provider_hash), frozenset(stale_sources)
 
 
 def remember(user: Path, envelope: dict[str, Any], game_sha256: str) -> None:

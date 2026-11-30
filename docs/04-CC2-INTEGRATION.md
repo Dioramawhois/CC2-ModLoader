@@ -1,5 +1,12 @@
 # 04. Интеграция Carrier Command 2 / CC2X
 
+After a game update, a selected `cc2x.runtime` library with a valid signature
+and DLL for the previous game can use a verified provider for the current game.
+Eligibility still requires the installed game hash and the mod's API and
+capabilities. Replacement of a loader from the previous game requires the
+matching ModLoader activation, publisher signature and exact installed bytes.
+See [ADR-0037](adr/0037-publisher-authenticated-sdk-updates.md).
+
 Source audit corrections (2026-11-07): serialize launch with activation, defer
 recovery while the game runs, publish complete journals atomically and clean
 owned pre-journal staging on failure. Preserve truthful recovery/row state and

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased SDK fallback after a game update
+
+- Use a compatible verified SDK provider when a selected SDK library is signed
+  for an older game build. Mods still require the API and capabilities they use.
+- Replace the previous ModLoader-managed SDK DLL when its signed bytes match
+  the recorded activation and the current provider uses the same signing key.
+  Preserve failed-apply recovery and prevent Undo from restoring the old DLL.
+
 This file records project history. Historical validation and limitations describe
 that entry's date; use the [README](README.md) and [current guides](docs/README.md)
 for installation, self-build and support information.

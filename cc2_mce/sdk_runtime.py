@@ -31,15 +31,24 @@ def stage(
     state_dir: Path,
     token: str,
     write_new: Callable[[Path, bytes], None],
+    *,
+    replacement: tuple[str, str] | None = None,
 ) -> dict[str, Any] | None:
     if source is None:
         return None
     target = game.root / "dinput8.dll"
     old = _read(target, game.root) if target.exists() or target.is_symlink() else None
+    old_sha256 = digest(old) if old is not None else None
     expected = profile["runtime_sha256"]
-    if old is not None and digest(old) == expected:
+    if replacement is not None and old_sha256 != replacement[1]:
+        raise InputError("Installed runtime changed; upgrade stopped")
+    if old_sha256 is not None and old_sha256 == expected:
         return None
-    if old is not None and digest(old) not in profile.get("previous_runtime_sha256", []):
+    if (
+        old_sha256 is not None
+        and replacement is None
+        and old_sha256 not in profile.get("previous_runtime_sha256", [])
+    ):
         raise InputError("Unknown installed runtime; update refused")
     data = _read(source, input_root(source.parent))
     if digest(data) != expected:
@@ -53,17 +62,20 @@ def stage(
     temporary = game.root / (".cc2-mce-runtime-" + token + ".dll")
     write_new(temporary, data)
     info = temporary.stat()
-    return {
+    record = {
         "game_root": str(game.root),
         "executable": game.executable.relative_to(game.root).as_posix(),
         "game_sha256": profile["game_sha256"],
         "temporary": temporary.name,
         "backup": cache if old is not None else None,
-        "old_sha256": digest(old) if old is not None else None,
+        "old_sha256": old_sha256,
         "new_sha256": expected,
         "device": info.st_dev,
         "inode": info.st_ino,
     }
+    if replacement is not None:
+        record["old_game_sha256"] = replacement[0]
+    return record
 
 
 def _paths(record: dict[str, Any]) -> tuple[Path, Path, Path]:

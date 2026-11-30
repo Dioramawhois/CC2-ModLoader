@@ -481,6 +481,9 @@ class App(tk.Tk):
             state = json.loads(read_regular(state_path, state_dir, Budget(Limits())))
             if not isinstance(state, dict) or state.get("owner") != "cc2-mce":
                 raise InputError("Invalid activation history owner")
+            runtime_change = state.get("runtime_change")
+            if isinstance(runtime_change, dict) and runtime_change.get("old_game_sha256"):
+                return False
             backup = state.get("backup")
             expected = state.get("backup_sha256")
             if (

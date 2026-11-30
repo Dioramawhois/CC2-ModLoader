@@ -311,6 +311,14 @@ personal saves or private paths unless specifically needed and appropriate.
 
 With beta 12 or later, official compatible SDK updates are applied from the
 selected SDK library automatically. Finish the Steam download, close the game,
-then open ModLoader and let the selected set apply. You do not replace the
-ModLoader EXE for every SDK update. Existing runtime backup and Undo remain
-available. If a library download fails verification, download that library again.
+then open ModLoader and let the selected set apply.
+
+After a game update, ModLoader can use a compatible verified SDK, including a
+signed update from Workshop, even if the selected library was signed for the
+previous game build. The
+compatible SDK must supply the APIs and capabilities required by your mods.
+ModLoader backs up the old DLL when it can verify that the previous activation
+used it. The backup supports recovery if applying the update fails. Undo is
+available for compatible SDK changes within the same game build.
+If the library download is
+damaged, download it again.
